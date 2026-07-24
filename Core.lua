@@ -97,7 +97,8 @@ function Mogfit:ExportPreview()
         return nil, "WoW has not finished loading the outfit preview."
     end
 
-    return TransmogUtil.CreateCustomSetSlashCommand(itemTransmogInfoList)
+    local customSetCommand = TransmogUtil.CreateCustomSetSlashCommand(itemTransmogInfoList)
+    return customSetCommand:gsub("^/customset%s+", "MOGFIT ", 1)
 end
 
 local function GetAppearanceNameAndIcon(sourceID)
@@ -134,21 +135,45 @@ local function GetIllusionData(sourceID)
         hyperlink = hyperlink,
         isCollected = matchedInfo and matchedInfo.isCollected,
         isUsable = matchedInfo and matchedInfo.isUsable,
+        isHideVisual = matchedInfo and matchedInfo.isHideVisual,
     }
 end
 
-local function ResolveAppearance(sourceID)
+local function GetRecordTransmogLocation(record)
+    local preview = TransmogFrame and TransmogFrame.CharacterPreview
+    local slotFrame = preview and preview:GetSlotFrame(record.slot, record.type)
+    return slotFrame and slotFrame:GetTransmogLocation()
+end
+
+local function ResolveAppearance(record)
+    local sourceID = record.transmogID
     local original = C_TransmogCollection.GetSourceInfo(sourceID)
+    if C_TransmogCollection.IsAppearanceHiddenVisual(sourceID) then
+        return sourceID, nil, nil, original
+    end
     if not original then
         return nil, "cannotUse", "Appearance information is not available yet."
     end
 
-    local sources = C_TransmogCollection.GetAppearanceSources(original.visualID, original.categoryID) or { original }
+    local transmogLocation = GetRecordTransmogLocation(record)
+    local sources
+    if transmogLocation then
+        sources = CollectionWardrobeUtil.GetSortedAppearanceSources(
+            original.visualID,
+            original.categoryID,
+            transmogLocation
+        )
+    else
+        sources = C_TransmogCollection.GetAppearanceSources(original.visualID, original.categoryID)
+    end
+    sources = sources or { original }
+
     local hasCollectedSource = false
+    local inLegionArtifactCategory = TransmogUtil.IsCategoryLegionArtifact(original.categoryID)
     for _, source in ipairs(sources) do
         if source.isCollected then
             hasCollectedSource = true
-            if source.isValidSourceForPlayer and source.canDisplayOnPlayer then
+            if CollectionWardrobeUtil.IsAppearanceUsable(source, inLegionArtifactCategory) then
                 return source.sourceID, nil, nil, source
             end
         end
@@ -162,6 +187,9 @@ end
 
 local function ResolveIllusion(sourceID)
     local illusion = GetIllusionData(sourceID)
+    if illusion.isHideVisual or C_TransmogCollection.IsSpellItemEnchantmentHiddenVisual(sourceID) then
+        return illusion.sourceID, nil, nil, illusion
+    end
     if not illusion.isCollected then
         return nil, "notOwned", "This illusion has not been collected.", illusion
     end
@@ -209,8 +237,13 @@ local function GetDisplayType(transmogID, transmogType)
         if C_TransmogCollection.IsSpellItemEnchantmentHiddenVisual(transmogID) then
             return DISPLAY_HIDDEN
         end
-    elseif C_TransmogCollection.IsAppearanceHiddenVisual(transmogID) then
-        return DISPLAY_HIDDEN
+    else
+        local sourceInfo = C_TransmogCollection.GetSourceInfo(transmogID)
+        if C_TransmogCollection.IsAppearanceHiddenVisual(transmogID)
+            or (sourceInfo and sourceInfo.isHideVisual)
+        then
+            return DISPLAY_HIDDEN
+        end
     end
 
     return DISPLAY_ASSIGNED
@@ -357,15 +390,22 @@ function Mogfit:ApplyOutfit(outfit)
     end
 
     local results = { notOwned = {}, cannotUse = {}, applied = 0 }
+    local appliedRecords = {}
     for _, record in ipairs(outfit.records) do
         local resolvedID = record.transmogID
         local category, reason, sourceData
+        local isHiddenDisplay = record.displayType == DISPLAY_HIDDEN
+        local isSpecialDisplayRecord = ApplySpecialDisplayRecord(record) or isHiddenDisplay
 
-        if not ApplySpecialDisplayRecord(record) then
+        if isHiddenDisplay then
+            -- Hidden is a slot display state in 12.0, not an appearance that
+            -- needs to pass the importing character's collection checks.
+            resolvedID = NO_TRANSMOG_ID
+        elseif not isSpecialDisplayRecord then
             if record.type == TYPE_ILLUSION then
                 resolvedID, category, reason, sourceData = ResolveIllusion(record.transmogID)
             else
-                resolvedID, category, reason, sourceData = ResolveAppearance(record.transmogID)
+                resolvedID, category, reason, sourceData = ResolveAppearance(record)
             end
         end
 
@@ -379,30 +419,19 @@ function Mogfit:ApplyOutfit(outfit)
                 record.displayType
             )
             if ok then
-                local pendingInfo = C_TransmogOutfitInfo.GetViewedOutfitSlotInfo(
-                    record.slot,
-                    record.type,
-                    record.option
-                )
-                if pendingInfo and pendingInfo.error and pendingInfo.error ~= 0 then
+                results.applied = results.applied + 1
+                table.insert(appliedRecords, {
+                    record = record,
+                    sourceData = sourceData,
+                    isSpecialDisplayRecord = isSpecialDisplayRecord,
+                })
+                if C_TransmogOutfitInfo.IsSlotWeaponSlot(record.slot) then
                     pcall(
-                        C_TransmogOutfitInfo.RevertPendingTransmog,
+                        C_TransmogOutfitInfo.SetPendingTransmogSheatheCategory,
                         record.slot,
-                        record.type,
-                        record.option
+                        record.option,
+                        record.sheatheCategory
                     )
-                    category = "cannotUse"
-                    reason = pendingInfo.errorText or "WoW rejected this appearance for the current slot."
-                else
-                    results.applied = results.applied + 1
-                    if C_TransmogOutfitInfo.IsSlotWeaponSlot(record.slot) then
-                        pcall(
-                            C_TransmogOutfitInfo.SetPendingTransmogSheatheCategory,
-                            record.slot,
-                            record.option,
-                            record.sheatheCategory
-                        )
-                    end
                 end
             else
                 category = "cannotUse"
@@ -423,6 +452,70 @@ function Mogfit:ApplyOutfit(outfit)
     if TransmogFrame.RefreshSlots then
         TransmogFrame:RefreshSlots()
     end
+
+    -- Some slot errors arrive after SetPendingTransmog returns. Validate armor
+    -- and weapon appearances after WoW updates the viewed outfit, then validate
+    -- illusions after rejected weapons have been reverted. Otherwise an
+    -- illusion can inherit the warning from an unusable weapon appearance.
+    self.importValidationID = (self.importValidationID or 0) + 1
+    local validationID = self.importValidationID
+
+    local function RefreshValidatedResults()
+        if Mogfit.importValidationID ~= validationID then
+            return
+        end
+        Mogfit.lastImportResults = results
+        if Mogfit.RefreshResultsPane then
+            Mogfit:RefreshResultsPane(results)
+        end
+        if TransmogFrame and TransmogFrame.RefreshSlots then
+            TransmogFrame:RefreshSlots()
+        end
+    end
+
+    local function ValidateRecordType(recordType)
+        if Mogfit.importValidationID ~= validationID or not IsTransmogOpen() then
+            return
+        end
+
+        for _, applied in ipairs(appliedRecords) do
+            local record = applied.record
+            if not applied.isSpecialDisplayRecord and record.type == recordType then
+                local pendingInfo = C_TransmogOutfitInfo.GetViewedOutfitSlotInfo(
+                    record.slot,
+                    record.type,
+                    record.option
+                )
+                local hasError = pendingInfo and pendingInfo.error and pendingInfo.error ~= 0
+                local hasWarning = pendingInfo and pendingInfo.warning and pendingInfo.warning ~= 0
+                if hasError or hasWarning then
+                    pcall(
+                        C_TransmogOutfitInfo.RevertPendingTransmog,
+                        record.slot,
+                        record.type,
+                        record.option
+                    )
+                    results.applied = math.max(0, results.applied - 1)
+                    local reason = pendingInfo.errorText
+                        or pendingInfo.warningText
+                        or "WoW rejected this appearance for the current slot."
+                    table.insert(
+                        results.cannotUse,
+                        BuildMissingEntry(record, "cannotUse", reason, applied.sourceData)
+                    )
+                end
+            end
+        end
+        RefreshValidatedResults()
+    end
+
+    C_Timer.After(0.15, function()
+        ValidateRecordType(TYPE_APPEARANCE)
+        C_Timer.After(0.05, function()
+            ValidateRecordType(TYPE_ILLUSION)
+        end)
+    end)
+
     return results
 end
 
@@ -431,7 +524,8 @@ function Mogfit:ImportCode(code)
         code = code:gsub("[\r\n\t]", "")
         code = code:match("^%s*(.-)%s*$") or ""
 
-        local customSetPayload = code:match("^/customset%s+(.+)$")
+        local customSetPayload = code:match("^[Mm][Oo][Gg][Ff][Ii][Tt]%s+(.+)$")
+            or code:match("^/customset%s+(.+)$")
             or code:match("^customset%s+(.+)$")
         if customSetPayload then
             local itemTransmogInfoList = TransmogUtil.ParseCustomSetSlashCommand(customSetPayload)
