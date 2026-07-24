@@ -1,0 +1,11 @@
+## Interface: 120007
+## Title: Mogfit
+## Notes: Share complete Transmogrifier previews with other Mogfit users.
+## Author: Razorpony
+## Version: 0.1.0
+## IconTexture: Interface\Icons\INV_Chest_Cloth_17
+## Category-enUS: Collections
+
+Codec.lua
+Core.lua
+UI.lua
