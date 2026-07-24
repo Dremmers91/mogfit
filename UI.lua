@@ -24,10 +24,12 @@ local function AddBackdrop(frame)
 end
 
 local function CreateTransferDialog()
-    local dialog = CreateFrame("Frame", "MogfitTransferDialog", UIParent, "BackdropTemplate")
-    dialog:SetSize(510, 310)
-    dialog:SetPoint("CENTER")
+    local dialogParent = TransmogFrame or UIParent
+    local dialog = CreateFrame("Frame", "MogfitTransferDialog", dialogParent, "BackdropTemplate")
+    dialog:SetSize(336, 300)
+    dialog:SetPoint("CENTER", dialogParent, "CENTER", 0, 0)
     dialog:SetFrameStrata("DIALOG")
+    dialog:SetFrameLevel(dialogParent:GetFrameLevel() + 100)
     dialog:SetClampedToScreen(true)
     dialog:EnableMouse(true)
     AddBackdrop(dialog)
@@ -50,12 +52,21 @@ local function CreateTransferDialog()
     editBox:SetAutoFocus(false)
     editBox:SetFontObject("ChatFontNormal")
     editBox:SetTextInsets(8, 8, 8, 8)
-    editBox:SetWidth(418)
+    editBox:SetWidth(244)
     editBox:SetScript("OnEscapePressed", function()
         dialog:Hide()
     end)
     editBox:SetScript("OnTextChanged", function(self)
         self:SetHeight(math.max(155, self:GetStringHeight() + 24))
+    end)
+    editBox:SetScript("OnKeyDown", function(_, key)
+        if dialog.mode == "export" and key == "C" and IsControlKeyDown() then
+            C_Timer.After(0, function()
+                if dialog:IsShown() and dialog.mode == "export" then
+                    dialog:Hide()
+                end
+            end)
+        end
     end)
     scrollFrame:SetScrollChild(editBox)
     dialog.EditBox = editBox
@@ -250,14 +261,18 @@ function Mogfit:ShowExportDialog()
     dialog.Instructions:SetText("Press Ctrl+C to copy this code, then send it to another Mogfit user.")
     dialog.ErrorText:SetText("")
     dialog.EditBox:SetText(code)
-    dialog.EditBox:SetFocus()
-    dialog.EditBox:HighlightText()
     dialog.PrimaryButton:SetText("Done")
     dialog.PrimaryButton:SetScript("OnClick", function()
         dialog:Hide()
     end)
     dialog.CancelButton:Hide()
     dialog:Show()
+    C_Timer.After(0, function()
+        if dialog:IsShown() and dialog.mode == "export" then
+            dialog.EditBox:SetFocus()
+            dialog.EditBox:HighlightText()
+        end
+    end)
 end
 
 function Mogfit:ShowImportDialog()
@@ -300,12 +315,16 @@ local function AttachToTransmogFrame()
     Mogfit.transferDialog = Mogfit.transferDialog or CreateTransferDialog()
     Mogfit.resultsPane = Mogfit.resultsPane or CreateResultsPane()
 
-    local saveButton = TransmogFrame.OutfitCollection and TransmogFrame.OutfitCollection.SaveOutfitButton
-    local importButton = CreateButton(TransmogFrame, "Import", 82)
-    local exportButton = CreateButton(TransmogFrame, "Export", 82)
+    local characterPreview = TransmogFrame.CharacterPreview
+    local buttonParent = characterPreview or TransmogFrame
+    local importButton = CreateButton(buttonParent, "Import", 82)
+    local exportButton = CreateButton(buttonParent, "Export", 82)
 
-    if saveButton then
-        importButton:SetPoint("BOTTOMRIGHT", saveButton, "TOPRIGHT", 0, 8)
+    if characterPreview then
+        local buttonFrameLevel = characterPreview:GetFrameLevel() + 20
+        importButton:SetFrameLevel(buttonFrameLevel)
+        exportButton:SetFrameLevel(buttonFrameLevel)
+        importButton:SetPoint("BOTTOMRIGHT", characterPreview, "BOTTOMRIGHT", -22, 22)
         exportButton:SetPoint("RIGHT", importButton, "LEFT", -6, 0)
     else
         importButton:SetPoint("TOPRIGHT", TransmogFrame, "TOPRIGHT", -50, -35)
@@ -353,4 +372,3 @@ loader:SetScript("OnEvent", function(_, _, loadedAddon)
         AttachToTransmogFrame()
     end
 end)
-

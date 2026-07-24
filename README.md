@@ -24,7 +24,9 @@ The slash command `/mogfit` opens Import while the Transmogrifier is open. `/mog
 
 ## Outfit code
 
-The first format is versioned as `MOGFIT1`. It uses base-36 numeric fields and a checksum so truncated or damaged codes fail with a useful error instead of producing a partial outfit.
+Mogfit exports Blizzard's readable `/customset v1` format. It contains 17 comma-separated appearance and illusion identifiers in Blizzard's fixed slot order, including split shoulders and paired artifact weapons.
+
+The original checksummed `MOGFIT1` format remains importable for backward compatibility.
 
 Codes intentionally contain only public transmog identifiers and preview state. They contain no character, account, realm, or inventory information.
 
