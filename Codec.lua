@@ -138,7 +138,10 @@ function Codec:Decode(code)
         return nil, "Paste a Mogfit outfit code first."
     end
 
-    code = code:match("^%s*(.-)%s*$") or ""
+    -- WoW's multiline EditBox can copy visual wrapping as line breaks on some
+    -- systems. Mogfit codes never contain meaningful whitespace, so remove it
+    -- before validating the checksum.
+    code = code:gsub("%s+", "")
     local payload, suppliedChecksum = code:match("^MOGFIT1:([^:]*):([0-9A-Za-z]+)$")
     if not payload then
         return nil, "This is not a valid Mogfit 1 outfit code."

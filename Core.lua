@@ -4,6 +4,7 @@ local NO_TRANSMOG_ID = 0
 local TYPE_APPEARANCE = 0
 local TYPE_ILLUSION = 1
 local OPTION_NONE = 0
+local DISPLAY_UNASSIGNED = 0
 local DISPLAY_ASSIGNED = 1
 local DISPLAY_HIDDEN = 3
 
@@ -86,11 +87,17 @@ function Mogfit:CapturePreview()
 end
 
 function Mogfit:ExportPreview()
-    local outfit, captureError = self:CapturePreview()
-    if not outfit then
-        return nil, captureError
+    if not IsTransmogOpen() then
+        return nil, "Open a Transmogrifier before exporting an outfit."
     end
-    return self.Codec:Encode(outfit)
+
+    local preview = TransmogFrame.CharacterPreview
+    local itemTransmogInfoList = preview and preview:GetItemTransmogInfoList()
+    if not itemTransmogInfoList then
+        return nil, "WoW has not finished loading the outfit preview."
+    end
+
+    return TransmogUtil.CreateCustomSetSlashCommand(itemTransmogInfoList)
 end
 
 local function GetAppearanceNameAndIcon(sourceID)
@@ -193,6 +200,138 @@ local function ApplySpecialDisplayRecord(record)
         or (record.displayType ~= DISPLAY_ASSIGNED and record.displayType ~= DISPLAY_HIDDEN)
 end
 
+local function GetDisplayType(transmogID, transmogType)
+    if not transmogID or transmogID <= NO_TRANSMOG_ID then
+        return DISPLAY_UNASSIGNED
+    end
+
+    if transmogType == TYPE_ILLUSION then
+        if C_TransmogCollection.IsSpellItemEnchantmentHiddenVisual(transmogID) then
+            return DISPLAY_HIDDEN
+        end
+    elseif C_TransmogCollection.IsAppearanceHiddenVisual(transmogID) then
+        return DISPLAY_HIDDEN
+    end
+
+    return DISPLAY_ASSIGNED
+end
+
+local function FindWeaponOption(slot, sourceID)
+    if not sourceID or sourceID <= NO_TRANSMOG_ID then
+        return GetActiveWeaponOption(slot)
+    end
+
+    local category = C_TransmogOutfitInfo.GetItemModifiedAppearanceEffectiveCategory(sourceID)
+    local weaponOptions, artifactOptions = C_TransmogOutfitInfo.GetWeaponOptionsForSlot(slot)
+    local optionGroups = { weaponOptions or {}, artifactOptions or {} }
+    for _, options in ipairs(optionGroups) do
+        for _, optionInfo in ipairs(options) do
+            if optionInfo.enabled then
+                local collectionInfo = C_TransmogOutfitInfo.GetCollectionInfoForSlotAndOption(
+                    slot,
+                    optionInfo.weaponOption,
+                    category
+                )
+                if collectionInfo then
+                    return optionInfo.weaponOption
+                end
+            end
+        end
+    end
+
+    return GetActiveWeaponOption(slot)
+end
+
+local function AddCustomSetRecord(outfit, slot, transmogType, option, transmogID)
+    if transmogID and transmogID >= NO_TRANSMOG_ID then
+        table.insert(outfit.records, {
+            slot = slot,
+            type = transmogType,
+            option = option or OPTION_NONE,
+            transmogID = transmogID,
+            displayType = GetDisplayType(transmogID, transmogType),
+            sheatheCategory = 0,
+        })
+    end
+end
+
+local function ConvertCustomSetList(itemTransmogInfoList)
+    local outfit = { records = {}, secondaryStates = {} }
+
+    local armorSlots = {
+        { inventorySlot = INVSLOT_HEAD, outfitSlot = Enum.TransmogOutfitSlot.Head },
+        { inventorySlot = INVSLOT_BACK, outfitSlot = Enum.TransmogOutfitSlot.Back },
+        { inventorySlot = INVSLOT_CHEST, outfitSlot = Enum.TransmogOutfitSlot.Chest },
+        { inventorySlot = INVSLOT_BODY, outfitSlot = Enum.TransmogOutfitSlot.Body },
+        { inventorySlot = INVSLOT_TABARD, outfitSlot = Enum.TransmogOutfitSlot.Tabard },
+        { inventorySlot = INVSLOT_WRIST, outfitSlot = Enum.TransmogOutfitSlot.Wrist },
+        { inventorySlot = INVSLOT_HAND, outfitSlot = Enum.TransmogOutfitSlot.Hand },
+        { inventorySlot = INVSLOT_WAIST, outfitSlot = Enum.TransmogOutfitSlot.Waist },
+        { inventorySlot = INVSLOT_LEGS, outfitSlot = Enum.TransmogOutfitSlot.Legs },
+        { inventorySlot = INVSLOT_FEET, outfitSlot = Enum.TransmogOutfitSlot.Feet },
+    }
+
+    for _, slotMapping in ipairs(armorSlots) do
+        local info = itemTransmogInfoList[slotMapping.inventorySlot]
+        if info then
+            AddCustomSetRecord(outfit, slotMapping.outfitSlot, TYPE_APPEARANCE, OPTION_NONE, info.appearanceID)
+        end
+    end
+
+    local shoulderInfo = itemTransmogInfoList[INVSLOT_SHOULDER]
+    if shoulderInfo then
+        local shoulderSlot = Enum.TransmogOutfitSlot.ShoulderRight
+        AddCustomSetRecord(outfit, shoulderSlot, TYPE_APPEARANCE, OPTION_NONE, shoulderInfo.appearanceID)
+
+        local shouldersAreSplit = shoulderInfo.secondaryAppearanceID
+            and shoulderInfo.secondaryAppearanceID > NO_TRANSMOG_ID
+        outfit.secondaryStates[shoulderSlot] = shouldersAreSplit
+        if shouldersAreSplit then
+            AddCustomSetRecord(
+                outfit,
+                Enum.TransmogOutfitSlot.ShoulderLeft,
+                TYPE_APPEARANCE,
+                OPTION_NONE,
+                shoulderInfo.secondaryAppearanceID
+            )
+        end
+    end
+
+    local mainHandInfo = itemTransmogInfoList[INVSLOT_MAINHAND]
+    if mainHandInfo then
+        local mainHandSlot = Enum.TransmogOutfitSlot.WeaponMainHand
+        local mainHandOption = FindWeaponOption(mainHandSlot, mainHandInfo.appearanceID)
+        AddCustomSetRecord(outfit, mainHandSlot, TYPE_APPEARANCE, mainHandOption, mainHandInfo.appearanceID)
+        AddCustomSetRecord(outfit, mainHandSlot, TYPE_ILLUSION, mainHandOption, mainHandInfo.illusionID)
+
+        if mainHandInfo.secondaryAppearanceID and mainHandInfo.secondaryAppearanceID > NO_TRANSMOG_ID then
+            local linkedSlotInfo = C_TransmogOutfitInfo.GetLinkedSlotInfo(mainHandSlot)
+            if linkedSlotInfo then
+                local secondary = linkedSlotInfo.secondarySlotInfo
+                local recordCount = #outfit.records
+                AddCustomSetRecord(outfit, secondary.slot, secondary.type, mainHandOption, mainHandInfo.secondaryAppearanceID)
+                if #outfit.records > recordCount then
+                    outfit.records[#outfit.records].linkedSecondary = true
+                end
+            end
+        end
+        if C_TransmogOutfitInfo.SlotHasSecondary(mainHandSlot) then
+            outfit.secondaryStates[mainHandSlot] = mainHandInfo.secondaryAppearanceID
+                and mainHandInfo.secondaryAppearanceID > NO_TRANSMOG_ID
+        end
+    end
+
+    local offHandInfo = itemTransmogInfoList[INVSLOT_OFFHAND]
+    if offHandInfo and offHandInfo.appearanceID and offHandInfo.appearanceID >= NO_TRANSMOG_ID then
+        local offHandSlot = Enum.TransmogOutfitSlot.WeaponOffHand
+        local offHandOption = FindWeaponOption(offHandSlot, offHandInfo.appearanceID)
+        AddCustomSetRecord(outfit, offHandSlot, TYPE_APPEARANCE, offHandOption, offHandInfo.appearanceID)
+        AddCustomSetRecord(outfit, offHandSlot, TYPE_ILLUSION, offHandOption, offHandInfo.illusionID)
+    end
+
+    return outfit
+end
+
 function Mogfit:ApplyOutfit(outfit)
     if not IsTransmogOpen() then
         return nil, "Open a Transmogrifier before importing an outfit."
@@ -200,17 +339,20 @@ function Mogfit:ApplyOutfit(outfit)
 
     C_TransmogOutfitInfo.ClearAllPendingTransmogs()
 
-    for slot, enabled in pairs(outfit.secondaryStates or {}) do
-        if C_TransmogOutfitInfo.SlotHasSecondary(slot) then
-            C_TransmogOutfitInfo.SetSecondarySlotState(slot, enabled)
+    local selectedWeaponOptions = {}
+    for _, record in ipairs(outfit.records) do
+        if C_TransmogOutfitInfo.IsSlotWeaponSlot(record.slot)
+            and not record.linkedSecondary
+            and not selectedWeaponOptions[record.slot]
+        then
+            C_TransmogOutfitInfo.SetViewedWeaponOptionForSlot(record.slot, record.option)
+            selectedWeaponOptions[record.slot] = true
         end
     end
 
-    local selectedWeaponOptions = {}
-    for _, record in ipairs(outfit.records) do
-        if C_TransmogOutfitInfo.IsSlotWeaponSlot(record.slot) and not selectedWeaponOptions[record.slot] then
-            C_TransmogOutfitInfo.SetViewedWeaponOptionForSlot(record.slot, record.option)
-            selectedWeaponOptions[record.slot] = true
+    for slot, enabled in pairs(outfit.secondaryStates or {}) do
+        if C_TransmogOutfitInfo.SlotHasSecondary(slot) then
+            C_TransmogOutfitInfo.SetSecondarySlotState(slot, enabled)
         end
     end
 
@@ -285,6 +427,21 @@ function Mogfit:ApplyOutfit(outfit)
 end
 
 function Mogfit:ImportCode(code)
+    if type(code) == "string" then
+        code = code:gsub("[\r\n\t]", "")
+        code = code:match("^%s*(.-)%s*$") or ""
+
+        local customSetPayload = code:match("^/customset%s+(.+)$")
+            or code:match("^customset%s+(.+)$")
+        if customSetPayload then
+            local itemTransmogInfoList = TransmogUtil.ParseCustomSetSlashCommand(customSetPayload)
+            if not itemTransmogInfoList then
+                return nil, "This is not a valid /customset v1 outfit."
+            end
+            return self:ApplyOutfit(ConvertCustomSetList(itemTransmogInfoList))
+        end
+    end
+
     local outfit, decodeError = self.Codec:Decode(code)
     if not outfit then
         return nil, decodeError
