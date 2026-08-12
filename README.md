@@ -1,12 +1,12 @@
 # Mogfit
 
-Mogfit is a World of Warcraft Retail 12.0.7 addon for sharing complete Transmogrifier previews.
+Mogfit is a World of Warcraft Retail 12.1 addon for sharing complete Transmogrifier previews.
 
 ## MVP behavior
 
 - Adds **Export** and **Import** buttons beside the Transmogrifier outfit controls.
 - Exports the appearances currently shown in the preview—not merely the character's equipped items.
-- Preserves all 12.0 outfit slots, separate shoulders, hidden/equipped/unassigned states, weapon options, weapon illusions, and sheathe positions.
+- Preserves all 12.1 outfit slots, separate shoulders, hidden/equipped/unassigned states, weapon options, weapon illusions, and sheathe positions.
 - Imports every collected appearance that the current character can use directly into the preview.
 - Shows uncollected appearances in a right-side **Not Owned** section.
 - Shows collected but incompatible appearances in a **Cannot Use** section.
@@ -32,7 +32,7 @@ Codes intentionally contain only public transmog identifiers and preview state. 
 
 ## In-game test checklist
 
-Test these cases on Retail 12.0.7 before publishing:
+Test these cases on Retail 12.1 before publishing:
 
 1. Export and re-import an ordinary armor outfit.
 2. Hide the helm, cloak, chest, and other supported slots, then round-trip the preview.

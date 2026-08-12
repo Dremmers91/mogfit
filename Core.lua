@@ -398,7 +398,7 @@ function Mogfit:ApplyOutfit(outfit)
         local isSpecialDisplayRecord = ApplySpecialDisplayRecord(record) or isHiddenDisplay
 
         if isHiddenDisplay then
-            -- Hidden is a slot display state in 12.0, not an appearance that
+            -- Hidden is a slot display state in WoW 12, not an appearance that
             -- needs to pass the importing character's collection checks.
             resolvedID = NO_TRANSMOG_ID
         elseif not isSpecialDisplayRecord then
