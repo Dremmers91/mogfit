@@ -1,4 +1,8 @@
-local addonName, Mogfit = ...
+local addonName, Addon = ...
+
+-- Keep Mogfit isolated when these files are embedded in another addon.
+Addon.Mogfit = Addon.Mogfit or {}
+local Mogfit = Addon.Mogfit
 
 Mogfit.Codec = {}
 local Codec = Mogfit.Codec
