@@ -1,8 +1,8 @@
-## Interface: 120100
+## Interface: 120105
 ## Title: Mogfit
 ## Notes: Share complete Transmogrifier previews with other Mogfit users.
 ## Author: Razorpony
-## Version: 0.1.1
+## Version: 0.1.2
 ## IconTexture: Interface\Icons\INV_Chest_Cloth_17
 ## Category-enUS: Collections
 

@@ -1,6 +1,6 @@
 # Mogfit
 
-Mogfit is a World of Warcraft Retail 12.1 addon for sharing complete Transmogrifier previews. It exports the outfit currently visible in the Transmogrifier and imports collected, usable appearances back into the preview. It never purchases, equips, applies, or saves an outfit.
+Mogfit is a World of Warcraft Retail 12.1.5 addon for sharing complete Transmogrifier previews. It exports the outfit currently visible in the Transmogrifier and imports collected, usable appearances back into the preview. It never purchases, equips, applies, or saves an outfit.
 
 ## Install
 
